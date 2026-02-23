@@ -1,0 +1,409 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>Biscuit Rush</title>
+    <link rel="manifest" href="manifest.json">
+    <script src="https://unpkg.com/feather-icons"></script>
+    <style>
+        :root {
+            --bg-color: #FFF5E1;
+            --ui-color: #2C3E50;
+            --accent-color: #E67E22;
+        }
+        * { box-sizing: border-box; touch-action: none; user-select: none; margin: 0; padding: 0; }
+        body { background-color: var(--bg-color); color: var(--ui-color); font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; overflow: hidden; }
+        
+        #game-container { position: relative; width: 100vw; height: 100vh; }
+        canvas { display: block; width: 100%; height: 100%; }
+        
+        /* UI Screens */
+        .overlay {
+            position: absolute; top: 0; left: 0; width: 100%; height: 100%;
+            display: flex; flex-direction: column; justify-content: center; align-items: center;
+            background: rgba(255, 245, 225, 0.85); z-index: 10;
+        }
+        .hidden { display: none !important; }
+        
+        h1 { font-size: 3rem; margin-bottom: 10px; color: var(--accent-color); text-shadow: 2px 2px 0px rgba(0,0,0,0.1); }
+        p { font-size: 1.2rem; margin-bottom: 20px; text-align: center; }
+        .score-display { position: absolute; top: 20px; left: 20px; font-size: 1.5rem; font-weight: bold; z-index: 5; }
+        .dash-display { position: absolute; top: 20px; right: 20px; font-size: 1.2rem; font-weight: bold; z-index: 5; color: #3498DB; }
+        
+        button.primary-btn {
+            background: var(--accent-color); color: white; border: none; padding: 15px 30px;
+            font-size: 1.5rem; border-radius: 50px; cursor: pointer; display: flex; align-items: center; gap: 10px;
+            box-shadow: 0 4px 6px rgba(0,0,0,0.1); transition: transform 0.1s;
+        }
+        button.primary-btn:active { transform: scale(0.95); }
+
+        /* Mobile Controls Overlay */
+        #mobile-controls {
+            position: absolute; bottom: 30px; left: 0; width: 100%; padding: 0 20px;
+            display: flex; justify-content: space-between; align-items: flex-end; z-index: 5;
+        }
+        
+        .dpad { display: flex; flex-direction: column; align-items: center; gap: 5px; }
+        .dpad-row { display: flex; gap: 5px; }
+        .dpad button {
+            width: 50px; height: 50px; border-radius: 10px; background: rgba(44, 62, 80, 0.3);
+            border: 2px solid rgba(255,255,255,0.5); color: white; display: flex; justify-content: center; align-items: center;
+        }
+        .dpad button.spacer { background: transparent; border: none; pointer-events: none; }
+        
+        .action-buttons { display: flex; gap: 15px; }
+        .action-btn {
+            width: 70px; height: 70px; border-radius: 50%; background: rgba(230, 126, 34, 0.5);
+            border: 2px solid rgba(255,255,255,0.5); color: white; display: flex; flex-direction: column;
+            justify-content: center; align-items: center; font-size: 0.7rem; font-weight: bold; gap: 5px;
+        }
+        .action-btn.dash { background: rgba(52, 152, 219, 0.5); }
+        .control-active { background: rgba(44, 62, 80, 0.7) !important; transform: scale(0.95); }
+    </style>
+</head>
+<body>
+
+<div id="game-container">
+    <div class="score-display">Score: <span id="score">0</span></div>
+    <div class="dash-display">Dash: <span id="dash-status">Ready</span></div>
+    <canvas id="game-canvas"></canvas>
+
+    <!-- Start Screen -->
+    <div id="start-screen" class="overlay">
+        <h1>Biscuit Rush</h1>
+        <p>Survive the Hungry Customers!<br>Desktop: WASD to Move, J to Throw, K to Dash.<br>Mobile: Use On-Screen Controls.</p>
+        <button class="primary-btn" id="start-btn">
+            <i data-feather="play"></i> Play Game
+        </button>
+    </div>
+
+    <!-- Game Over Screen -->
+    <div id="game-over-screen" class="overlay hidden">
+        <h1>Game Over!</h1>
+        <p>The customers got you.</p>
+        <p>Score: <span id="final-score">0</span><br>High Score: <span id="high-score">0</span></p>
+        <button class="primary-btn" id="restart-btn">
+            <i data-feather="rotate-ccw"></i> Play Again
+        </button>
+    </div>
+
+    <!-- Mobile Controls -->
+    <div id="mobile-controls" class="hidden">
+        <div class="dpad">
+            <div class="dpad-row"><button id="btn-w" data-key="w"><i data-feather="arrow-up"></i></button></div>
+            <div class="dpad-row">
+                <button id="btn-a" data-key="a"><i data-feather="arrow-left"></i></button>
+                <button class="spacer"></button>
+                <button id="btn-d" data-key="d"><i data-feather="arrow-right"></i></button>
+            </div>
+            <div class="dpad-row"><button id="btn-s" data-key="s"><i data-feather="arrow-down"></i></button></div>
+        </div>
+        <div class="action-buttons">
+            <button id="btn-j" class="action-btn" data-key="j"><i data-feather="disc"></i> Throw</button>
+            <button id="btn-k" class="action-btn dash" data-key="k"><i data-feather="zap"></i> Dash</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // --- PWA Setup ---
+    if ('serviceWorker' in navigator) {
+        window.addEventListener('load', () => {
+            navigator.serviceWorker.register('sw.js').then(reg => console.log('SW Registered')).catch(err => console.log('SW Registration failed', err));
+        });
+    }
+
+    // --- Asset Generation (SVG to Image) ---
+    const assets = {};
+    function createFeatherImage(iconName, color, size) {
+        const svgString = feather.icons[iconName].toSvg({ width: size, height: size, color: color });
+        const img = new Image();
+        img.src = `data:image/svg+xml;utf8,${encodeURIComponent(svgString)}`;
+        return img;
+    }
+
+    window.onload = () => {
+        feather.replace(); // Initialize UI icons
+        
+        // Generate Game Assets from Feather Icons
+        assets.player = createFeatherImage('shopping-cart', '#D35400', 40);
+        assets.enemy = createFeatherImage('frown', '#C0392B', 36);
+        assets.projectile = createFeatherImage('disc', '#8E44AD', 24);
+
+        initGame();
+    };
+
+    // --- Game Logic ---
+    let canvas, ctx, width, height;
+    let reqId;
+    let gameState = 'START'; // START, PLAYING, GAMEOVER
+    let lastTime = 0;
+    
+    // Entities
+    let player, projectiles, enemies;
+    let score = 0;
+    let highScore = localStorage.getItem('biscuit_highscore') || 0;
+
+    // Mechanics
+    let spawnRate = 1500;
+    let spawnTimer = 0;
+    let throwCooldown = 0;
+
+    // Input State
+    const keys = { w: false, a: false, s: false, d: false, j: false, k: false };
+    
+    function initGame() {
+        canvas = document.getElementById('game-canvas');
+        ctx = canvas.getContext('2d');
+        resize();
+        window.addEventListener('resize', resize);
+
+        // Input Listeners
+        window.addEventListener('keydown', e => handleKey(e.key.toLowerCase(), true));
+        window.addEventListener('keyup', e => handleKey(e.key.toLowerCase(), false));
+
+        // Touch Listeners & Control Toggle
+        const mobileControls = document.getElementById('mobile-controls');
+        
+        // Hide mobile controls on keyboard use
+        window.addEventListener('keydown', () => {
+            if (gameState === 'PLAYING') mobileControls.classList.add('hidden');
+        });
+        
+        // Show mobile controls on touch
+        window.addEventListener('touchstart', () => {
+            if (gameState === 'PLAYING') mobileControls.classList.remove('hidden');
+        }, {passive: true});
+
+        // Bind Touch Buttons
+        document.querySelectorAll('#mobile-controls button:not(.spacer)').forEach(btn => {
+            btn.addEventListener('touchstart', (e) => {
+                e.preventDefault(); 
+                keys[btn.dataset.key] = true;
+                btn.classList.add('control-active');
+            });
+            btn.addEventListener('touchend', (e) => {
+                e.preventDefault(); 
+                keys[btn.dataset.key] = false;
+                btn.classList.remove('control-active');
+            });
+        });
+
+        // UI Buttons
+        document.getElementById('start-btn').addEventListener('click', startGame);
+        document.getElementById('restart-btn').addEventListener('click', startGame);
+    }
+
+    function handleKey(key, isDown) {
+        if (keys.hasOwnProperty(key)) keys[key] = isDown;
+    }
+
+    function resize() {
+        width = canvas.width = window.innerWidth;
+        height = canvas.height = window.innerHeight;
+    }
+
+    function startGame() {
+        document.getElementById('start-screen').classList.add('hidden');
+        document.getElementById('game-over-screen').classList.add('hidden');
+        
+        // Show touch controls initially if it's a touch device
+        if (window.matchMedia("(pointer: coarse)").matches) {
+            document.getElementById('mobile-controls').classList.remove('hidden');
+        }
+
+        score = 0;
+        spawnRate = 1500;
+        document.getElementById('score').innerText = score;
+        
+        player = {
+            x: width / 2, y: height / 2, size: 20, speed: 200,
+            dx: 1, dy: 0, // Facing right by default
+            dashTimer: 0, dashCooldown: 0
+        };
+        projectiles = [];
+        enemies = [];
+        
+        gameState = 'PLAYING';
+        lastTime = performance.now();
+        if (reqId) cancelAnimationFrame(reqId);
+        reqId = requestAnimationFrame(gameLoop);
+    }
+
+    function gameOver() {
+        gameState = 'GAMEOVER';
+        document.getElementById('game-over-screen').classList.remove('hidden');
+        document.getElementById('mobile-controls').classList.add('hidden');
+        
+        if (score > highScore) {
+            highScore = score;
+            localStorage.setItem('biscuit_highscore', highScore);
+        }
+        document.getElementById('final-score').innerText = score;
+        document.getElementById('high-score').innerText = highScore;
+    }
+
+    function gameLoop(time) {
+        if (gameState !== 'PLAYING') return;
+        
+        const dt = (time - lastTime) / 1000;
+        lastTime = time;
+
+        update(dt);
+        draw();
+
+        reqId = requestAnimationFrame(gameLoop);
+    }
+
+    function update(dt) {
+        // --- Player Movement ---
+        let moveX = 0, moveY = 0;
+        if (keys.w) moveY -= 1;
+        if (keys.s) moveY += 1;
+        if (keys.a) moveX -= 1;
+        if (keys.d) moveX += 1;
+
+        // Normalize diagonal movement
+        if (moveX !== 0 && moveY !== 0) {
+            const length = Math.sqrt(moveX * moveX + moveY * moveY);
+            moveX /= length;
+            moveY /= length;
+        }
+
+        // Save last moving direction for throwing
+        if (moveX !== 0 || moveY !== 0) {
+            player.dx = moveX;
+            player.dy = moveY;
+        }
+
+        // Dash logic
+        if (player.dashCooldown > 0) {
+            player.dashCooldown -= dt;
+            document.getElementById('dash-status').innerText = Math.ceil(player.dashCooldown) + 's';
+            document.getElementById('dash-status').style.color = '#95A5A6';
+        } else {
+            document.getElementById('dash-status').innerText = 'Ready!';
+            document.getElementById('dash-status').style.color = '#3498DB';
+            if (keys.k) {
+                player.dashTimer = 0.2; // 0.2s dash duration
+                player.dashCooldown = 3.0; // 3s cooldown
+            }
+        }
+
+        if (player.dashTimer > 0) player.dashTimer -= dt;
+
+        const currentSpeed = player.dashTimer > 0 ? player.speed * 3 : player.speed;
+        player.x += moveX * currentSpeed * dt;
+        player.y += moveY * currentSpeed * dt;
+
+        // Clamp to screen
+        player.x = Math.max(player.size, Math.min(width - player.size, player.x));
+        player.y = Math.max(player.size, Math.min(height - player.size, player.y));
+
+        // --- Throwing Logic ---
+        if (throwCooldown > 0) throwCooldown -= dt;
+        if (keys.j && throwCooldown <= 0) {
+            projectiles.push({
+                x: player.x, y: player.y,
+                vx: player.dx * 500, vy: player.dy * 500,
+                size: 12
+            });
+            throwCooldown = 0.3; // 300ms cooldown
+        }
+
+        // --- Update Projectiles ---
+        for (let i = projectiles.length - 1; i >= 0; i--) {
+            let p = projectiles[i];
+            p.x += p.vx * dt;
+            p.y += p.vy * dt;
+            // Remove off-screen projectiles
+            if (p.x < 0 || p.x > width || p.y < 0 || p.y > height) {
+                projectiles.splice(i, 1);
+            }
+        }
+
+        // --- Enemy Spawning ---
+        spawnTimer -= dt * 1000;
+        if (spawnTimer <= 0) {
+            spawnEnemy();
+            spawnTimer = spawnRate;
+            spawnRate = Math.max(400, spawnRate - 20); // gradually increase difficulty
+        }
+
+        // --- Update Enemies & Collisions ---
+        for (let i = enemies.length - 1; i >= 0; i--) {
+            let e = enemies[i];
+            
+            // Move toward player
+            const angle = Math.atan2(player.y - e.y, player.x - e.x);
+            e.x += Math.cos(angle) * e.speed * dt;
+            e.y += Math.sin(angle) * e.speed * dt;
+
+            // Player vs Enemy Collision
+            const distToPlayer = Math.hypot(player.x - e.x, player.y - e.y);
+            if (distToPlayer < player.size + e.size - 5) {
+                gameOver();
+                return;
+            }
+
+            // Projectile vs Enemy Collision
+            let enemyHit = false;
+            for (let j = projectiles.length - 1; j >= 0; j--) {
+                let p = projectiles[j];
+                const distToProj = Math.hypot(p.x - e.x, p.y - e.y);
+                if (distToProj < p.size + e.size) {
+                    projectiles.splice(j, 1);
+                    enemyHit = true;
+                    score++;
+                    document.getElementById('score').innerText = score;
+                    break;
+                }
+            }
+
+            if (enemyHit) enemies.splice(i, 1);
+        }
+    }
+
+    function spawnEnemy() {
+        let x, y;
+        // Spawn randomly outside edges
+        if (Math.random() < 0.5) {
+            x = Math.random() < 0.5 ? -40 : width + 40;
+            y = Math.random() * height;
+        } else {
+            x = Math.random() * width;
+            y = Math.random() < 0.5 ? -40 : height + 40;
+        }
+        enemies.push({ x: x, y: y, size: 18, speed: 100 + Math.random() * 50 });
+    }
+
+    function draw() {
+        ctx.clearRect(0, 0, width, height);
+
+        // Draw Player (Shopping Cart)
+        ctx.globalAlpha = player.dashTimer > 0 ? 0.5 : 1.0;
+        if (assets.player) {
+            ctx.drawImage(assets.player, player.x - 20, player.y - 20, 40, 40);
+        }
+        ctx.globalAlpha = 1.0;
+
+        // Draw Enemies (Frown)
+        if (assets.enemy) {
+            enemies.forEach(e => {
+                ctx.drawImage(assets.enemy, e.x - 18, e.y - 18, 36, 36);
+            });
+        }
+
+        // Draw Projectiles (Disc)
+        if (assets.projectile) {
+            projectiles.forEach(p => {
+                // Add simple rotation effect by just drawing it
+                ctx.drawImage(assets.projectile, p.x - 12, p.y - 12, 24, 24);
+            });
+        }
+    }
+</script>
+
+</body>
+</html>
